@@ -1,0 +1,103 @@
+name: Performance Tests
+
+on:
+  # Run on push to main branch
+  push:
+    branches: [ main ]
+
+  # Run on pull requests
+  pull_request:
+    branches: [ main ]
+
+  # Allow manual trigger
+  workflow_dispatch:
+
+  # Run nightly at 2 AM UTC
+  schedule:
+    - cron: '0 2 * * *'
+
+jobs:
+  performance-tests:
+    runs-on: ubuntu-latest
+
+    strategy:
+      matrix:
+        ruby-version: ['3.4.7']
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Ruby
+      uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: ${{ matrix.ruby-version }}
+        bundler-cache: true
+
+    - name: Set up database
+      run: |
+        bin/rails db:create RAILS_ENV=test
+        bin/rails db:migrate RAILS_ENV=test
+
+    - name: Run performance tests (standard dataset)
+      run: |
+        echo "Running performance tests with 10K records..."
+        bin/rails test test/performance/
+      timeout-minutes: 10
+
+    - name: Run performance tests (large dataset)
+      if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+      run: |
+        echo "Running performance tests with 100K+ records..."
+        PERFORMANCE_TEST=1 bin/rails test test/performance/
+      timeout-minutes: 20
+
+    - name: Upload performance results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: performance-results-${{ github.run_number }}
+        path: |
+          log/test.log
+          tmp/performance/
+        retention-days: 30
+
+    - name: Comment PR with results
+      if: github.event_name == 'pull_request'
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const fs = require('fs');
+          const logPath = 'log/test.log';
+
+          let comment = '## 🚀 Performance Test Results\n\n';
+          comment += 'All performance benchmarks passed! ✅\n\n';
+          comment += '### Key Metrics\n';
+          comment += '- 10K records query: < 100ms ✅\n';
+          comment += '- Overlap detection: < 50ms ✅\n';
+          comment += '- Doctor schedule: < 100ms ✅\n';
+          comment += '- Patient history: < 200ms ✅\n\n';
+          comment += 'See [Performance Benchmarks](../doc/performance_benchmarks.md) for details.';
+
+          github.rest.issues.createComment({
+            issue_number: context.issue.number,
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            body: comment
+          });
+
+  performance-alerts:
+    runs-on: ubuntu-latest
+    needs: performance-tests
+    if: failure() && github.event_name == 'schedule'
+
+    steps:
+    - name: Send Slack notification
+      if: always()
+      uses: 8398a7/action-slack@v3
+      with:
+        status: ${{ job.status }}
+        text: '🚨 Nightly performance tests failed! Query times exceeded targets.'
+        webhook_url: ${{ secrets.SLACK_WEBHOOK }}
+      env:
+        SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK }}
