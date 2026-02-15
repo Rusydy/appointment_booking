@@ -9,4 +9,7 @@ Rails.application.routes.draw do
   # root "posts#index"
 
   get '/health', to: 'health#index'
+
+  # Appointments API
+  resources :appointments, only: [:create]
 end
