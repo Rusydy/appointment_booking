@@ -1,6 +1,8 @@
 require "test_helper"
 
 class AppointmentsControllerTest < ActionDispatch::IntegrationTest
+  # Disable parallel testing to avoid test isolation issues
+  parallelize(workers: 1)
   test "should create appointment with valid params" do
     params = {
       appointment: {
@@ -424,5 +426,399 @@ class AppointmentsControllerTest < ActionDispatch::IntegrationTest
     appointment = Appointment.last
     assert_equal 1, appointment.doctor_id
     assert_equal 2, appointment.patient_id
+  end
+
+  # ===========================================================================
+  # PAGINATION TESTS
+  # ===========================================================================
+
+  test "should list appointments with GET /appointments" do
+    # Create some appointments
+    5.times do |i|
+      Appointment.create!(
+        doctor_id: 1,
+        patient_id: 1,
+        start_time: (i + 1).days.from_now,
+        end_time: (i + 1).days.from_now + 1.hour
+      )
+    end
+
+    get appointments_url, as: :json
+
+    assert_response :success
+  end
+
+  test "should paginate appointments with default page size" do
+    # Create 25 appointments
+    25.times do |i|
+      Appointment.create!(
+        doctor_id: 1,
+        patient_id: 1,
+        start_time: (i + 1).hours.from_now,
+        end_time: (i + 1).hours.from_now + 30.minutes
+      )
+    end
+
+    get appointments_url, as: :json
+
+    assert_response :success
+
+    json_response = JSON.parse(response.body)
+    assert json_response.key?('data')
+    assert json_response.key?('pagination')
+
+    # Default page size is 20
+    assert_equal 20, json_response['data'].length
+  end
+
+  test "should return pagination metadata" do
+    # Create 25 appointments
+    25.times do |i|
+      Appointment.create!(
+        doctor_id: 1,
+        patient_id: 1,
+        start_time: (i + 1).hours.from_now,
+        end_time: (i + 1).hours.from_now + 30.minutes
+      )
+    end
+
+    get appointments_url, as: :json
+
+    assert_response :success
+
+    json_response = JSON.parse(response.body)
+    pagination = json_response['pagination']
+
+    assert_not_nil pagination
+    assert_equal 1, pagination['current_page']
+    assert_equal 2, pagination['total_pages']
+    assert_equal 25, pagination['total_count']
+    assert_equal 20, pagination['per_page']
+    assert_equal 2, pagination['next_page']
+    assert_nil pagination['prev_page']
+  end
+
+  test "should respect custom page size parameter" do
+    # Create 30 appointments for a specific doctor
+    test_doctor_id = 8888
+    30.times do |i|
+      Appointment.create!(
+        doctor_id: test_doctor_id,
+        patient_id: 1,
+        start_time: (i + 1).hours.from_now,
+        end_time: (i + 1).hours.from_now + 30.minutes
+      )
+    end
+
+    get appointments_path(doctor_id: test_doctor_id, per_page: 10), as: :json
+
+    assert_response :success
+
+    json_response = JSON.parse(response.body)
+    assert_equal 10, json_response['data'].length
+    assert_equal 10, json_response['pagination']['per_page']
+    assert_equal 30, json_response['pagination']['total_count']
+    assert_equal 3, json_response['pagination']['total_pages']
+  end
+
+  test "should enforce maximum page size limit" do
+    # Create 150 appointments
+    150.times do |i|
+      Appointment.create!(
+        doctor_id: (i % 10) + 1,
+        patient_id: 1,
+        start_time: (i + 1).hours.from_now,
+        end_time: (i + 1).hours.from_now + 30.minutes
+      )
+    end
+
+    # Request 200 per page, should be capped at 100
+    get appointments_path(per_page: 200), as: :json
+
+    assert_response :success
+
+    json_response = JSON.parse(response.body)
+    assert_equal 100, json_response['data'].length
+    assert_equal 100, json_response['pagination']['per_page']
+  end
+
+  test "should handle empty result set" do
+    # Filter for non-existent doctor to get empty results
+    get appointments_path(doctor_id: 99999), as: :json
+
+    assert_response :success
+
+    json_response = JSON.parse(response.body)
+    assert_empty json_response['data'], "Should return empty array for non-existent doctor"
+    assert_equal 0, json_response['pagination']['total_count']
+    assert json_response['pagination']['total_pages'] >= 0, "Total pages should be 0 or more"
+    assert_nil json_response['pagination']['next_page']
+    assert_nil json_response['pagination']['prev_page']
+  end
+
+  test "should handle last page correctly" do
+    # Create 25 appointments
+    25.times do |i|
+      Appointment.create!(
+        doctor_id: 1,
+        patient_id: 1,
+        start_time: (i + 1).hours.from_now,
+        end_time: (i + 1).hours.from_now + 30.minutes
+      )
+    end
+
+    # Request page 2 (last page)
+    get appointments_path(page: 2), as: :json
+
+    assert_response :success
+
+    json_response = JSON.parse(response.body)
+    assert_equal 5, json_response['data'].length  # Remaining 5 records
+    assert_equal 2, json_response['pagination']['current_page']
+    assert_equal 2, json_response['pagination']['total_pages']
+    assert_nil json_response['pagination']['next_page']
+    assert_equal 1, json_response['pagination']['prev_page']
+  end
+
+  test "should handle page beyond available records" do
+    # Create 10 appointments
+    10.times do |i|
+      Appointment.create!(
+        doctor_id: 1,
+        patient_id: 1,
+        start_time: (i + 1).hours.from_now,
+        end_time: (i + 1).hours.from_now + 30.minutes
+      )
+    end
+
+    # Request page 5 (doesn't exist)
+    get appointments_path(page: 5), as: :json
+
+    assert_response :success
+
+    json_response = JSON.parse(response.body)
+    assert_equal [], json_response['data']
+  end
+
+  test "should return correct total count" do
+    # Create exactly 42 appointments
+    42.times do |i|
+      Appointment.create!(
+        doctor_id: (i % 5) + 1,
+        patient_id: (i % 10) + 1,
+        start_time: (i + 1).hours.from_now,
+        end_time: (i + 1).hours.from_now + 30.minutes
+      )
+    end
+
+    get appointments_url, as: :json
+
+    assert_response :success
+
+    json_response = JSON.parse(response.body)
+    assert_equal 42, json_response['pagination']['total_count']
+  end
+
+  test "should support filtering by doctor_id with pagination" do
+    # Create appointments for different doctors
+    10.times do |i|
+      Appointment.create!(
+        doctor_id: 1,
+        patient_id: 1,
+        start_time: (i + 1).hours.from_now,
+        end_time: (i + 1).hours.from_now + 30.minutes
+      )
+    end
+
+    10.times do |i|
+      Appointment.create!(
+        doctor_id: 2,
+        patient_id: 1,
+        start_time: (i + 100).hours.from_now,
+        end_time: (i + 100).hours.from_now + 30.minutes
+      )
+    end
+
+    get appointments_path(doctor_id: 1), as: :json
+
+    assert_response :success
+
+    json_response = JSON.parse(response.body)
+    assert_equal 10, json_response['pagination']['total_count']
+    assert json_response['data'].all? { |apt| apt['doctor_id'] == 1 }
+  end
+
+  test "should support filtering by patient_id with pagination" do
+    # Create appointments for different patients
+    15.times do |i|
+      Appointment.create!(
+        doctor_id: 1,
+        patient_id: 1,
+        start_time: (i + 1).hours.from_now,
+        end_time: (i + 1).hours.from_now + 30.minutes
+      )
+    end
+
+    15.times do |i|
+      Appointment.create!(
+        doctor_id: 1,
+        patient_id: 2,
+        start_time: (i + 100).hours.from_now,
+        end_time: (i + 100).hours.from_now + 30.minutes
+      )
+    end
+
+    get appointments_path(patient_id: 2), as: :json
+
+    assert_response :success
+
+    json_response = JSON.parse(response.body)
+    assert_equal 15, json_response['pagination']['total_count']
+    assert json_response['data'].all? { |apt| apt['patient_id'] == 2 }
+  end
+
+  test "should support date range filtering with pagination" do
+    base_time = 10.days.from_now
+
+    # Create appointments across different time periods
+    20.times do |i|
+      Appointment.create!(
+        doctor_id: 1,
+        patient_id: 1,
+        start_time: base_time + i.days,
+        end_time: base_time + i.days + 1.hour
+      )
+    end
+
+    # Filter for first week only
+    from_date = base_time.beginning_of_day
+    to_date = (base_time + 7.days).end_of_day
+
+    get appointments_path(from: from_date.iso8601, to: to_date.iso8601), as: :json
+
+    assert_response :success
+
+    json_response = JSON.parse(response.body)
+    assert_operator json_response['pagination']['total_count'], :<=, 8
+  end
+
+  test "should order appointments by start_time ascending" do
+    times = [3.days.from_now, 1.day.from_now, 2.days.from_now]
+
+    times.each_with_index do |time, i|
+      Appointment.create!(
+        doctor_id: 1,
+        patient_id: 1,
+        start_time: time,
+        end_time: time + 1.hour
+      )
+    end
+
+    get appointments_url, as: :json
+
+    assert_response :success
+
+    json_response = JSON.parse(response.body)
+    start_times = json_response['data'].map { |a| Time.parse(a['start_time']) }
+
+    # Should be ordered ascending
+    assert_equal start_times.sort, start_times
+  end
+
+  test "should handle invalid page parameter gracefully" do
+    10.times do |i|
+      Appointment.create!(
+        doctor_id: 1,
+        patient_id: 1,
+        start_time: (i + 1).hours.from_now,
+        end_time: (i + 1).hours.from_now + 30.minutes
+      )
+    end
+
+    get appointments_path(page: 0), as: :json
+
+    assert_response :success
+    # Should default to page 1
+    json_response = JSON.parse(response.body)
+    assert_equal 1, json_response['pagination']['current_page']
+  end
+
+  test "should handle negative page parameter gracefully" do
+    10.times do |i|
+      Appointment.create!(
+        doctor_id: 1,
+        patient_id: 1,
+        start_time: (i + 1).hours.from_now,
+        end_time: (i + 1).hours.from_now + 30.minutes
+      )
+    end
+
+    get appointments_path(page: -1), as: :json
+
+    assert_response :success
+    # Should default to page 1
+    json_response = JSON.parse(response.body)
+    assert_equal 1, json_response['pagination']['current_page']
+  end
+
+  test "should handle invalid per_page parameter gracefully" do
+    10.times do |i|
+      Appointment.create!(
+        doctor_id: 1,
+        patient_id: 1,
+        start_time: (i + 1).hours.from_now,
+        end_time: (i + 1).hours.from_now + 30.minutes
+      )
+    end
+
+    get appointments_path(per_page: -5), as: :json
+
+    assert_response :success
+    # Should default to 20
+    json_response = JSON.parse(response.body)
+    assert_equal 20, json_response['pagination']['per_page']
+  end
+
+  test "pagination should work with combined filters" do
+    # Create diverse dataset
+    30.times do |i|
+      Appointment.create!(
+        doctor_id: (i % 3) + 1,
+        patient_id: (i % 5) + 1,
+        start_time: (i + 1).hours.from_now,
+        end_time: (i + 1).hours.from_now + 30.minutes
+      )
+    end
+
+    # Filter by doctor and paginate
+    get appointments_path(doctor_id: 1, per_page: 5, page: 2), as: :json
+
+    assert_response :success
+
+    json_response = JSON.parse(response.body)
+    assert_equal 2, json_response['pagination']['current_page']
+    assert_equal 5, json_response['pagination']['per_page']
+    assert json_response['data'].all? { |apt| apt['doctor_id'] == 1 }
+  end
+
+  test "should include has_more field in pagination metadata" do
+    25.times do |i|
+      Appointment.create!(
+        doctor_id: 1,
+        patient_id: 1,
+        start_time: (i + 1).hours.from_now,
+        end_time: (i + 1).hours.from_now + 30.minutes
+      )
+    end
+
+    # Page 1
+    get appointments_path(page: 1), as: :json
+    json_response = JSON.parse(response.body)
+    assert_equal true, json_response['pagination']['has_more']
+
+    # Page 2 (last page)
+    get appointments_path(page: 2), as: :json
+    json_response = JSON.parse(response.body)
+    assert_equal false, json_response['pagination']['has_more']
   end
 end

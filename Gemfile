@@ -23,6 +23,9 @@ gem "solid_cable"
 # Benchmark for performance testing
 gem "benchmark"
 
+# Pagination for API responses
+gem "pagy", "~> 9.0"
+
 # Reduces boot times through caching; required in config/boot.rb
 gem "bootsnap", require: false
 

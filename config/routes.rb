@@ -11,5 +11,5 @@ Rails.application.routes.draw do
   get '/health', to: 'health#index'
 
   # Appointments API
-  resources :appointments, only: [:create]
+  resources :appointments, only: [:index, :create]
 end
