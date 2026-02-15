@@ -10,6 +10,9 @@ class Appointment < ApplicationRecord
   }
 
   # Validations
+  # Note: Overlap validation provides user-friendly errors. The service layer uses
+  # pessimistic locking (SELECT FOR UPDATE) to prevent race conditions in concurrent
+  # booking scenarios. The database unique index provides a final safety net.
   validates :doctor_id, presence: true
   validates :patient_id, presence: true
   validates :start_time, presence: true
