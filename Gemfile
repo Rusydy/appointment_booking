@@ -47,4 +47,15 @@ group :development, :test do
 
   # Omakase Ruby styling [https://github.com/rails/rubocop-rails-omakase/]
   gem "rubocop-rails-omakase", require: false
+
+  # Factory Bot for generating test data
+  gem 'factory_bot_rails'
+
+  # Faker for generating fake data
+  gem 'faker'
+end
+
+group :test do
+  gem 'shoulda-matchers'
+  gem 'mocha'
 end
