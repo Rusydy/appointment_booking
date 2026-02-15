@@ -78,7 +78,7 @@ This project follows **Test-Driven Development (TDD)**:
 
 ## Steps
 - [x] Phase 1: Health Check
-- [ ] Phase 2: Appointment Model with validations
+- [x] Phase 2: Appointment Model with validations
 - [ ] Phase 3: Concurrency handling
 - [ ] Phase 4: API endpoints
 - [ ] Phase 5: Frontend integration
