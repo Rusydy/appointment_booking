@@ -122,4 +122,72 @@ class AppointmentTest < ActiveSupport::TestCase
     assert appointment.errors[:start_time].present?
     assert appointment.errors[:end_time].present?
   end
+
+  test "should have database index on doctor_id and time" do
+    # Check if index exists on doctor_id, start_time
+    indexes = ActiveRecord::Base.connection.indexes(:appointments)
+
+    doctor_time_index = indexes.find do |index|
+      index.columns.include?('doctor_id') && index.columns.include?('start_time')
+    end
+
+    assert_not_nil doctor_time_index, "Expected index on doctor_id and start_time"
+    assert doctor_time_index.unique, "Expected unique index on doctor_id and start_time"
+  end
+
+  test "database should prevent duplicate time slots" do
+    start_time = Time.current
+    end_time = start_time + 1.hour
+
+    # Create first appointment
+    Appointment.create!(
+      doctor_id: 1,
+      patient_id: 1,
+      start_time: start_time,
+      end_time: end_time
+    )
+
+    # Attempt to create duplicate appointment with same doctor and time
+    # Using insert_all which bypasses ActiveRecord callbacks/validations
+    exception = assert_raises(ActiveRecord::RecordNotUnique) do
+      Appointment.insert_all!([{
+        doctor_id: 1,
+        patient_id: 2,
+        start_time: start_time,
+        end_time: end_time,
+        created_at: Time.current,
+        updated_at: Time.current
+      }])
+    end
+
+    assert_match(/doctor_id_and_start_time|UNIQUE constraint failed/, exception.message)
+  end
+
+  test "should handle database constraint violation gracefully" do
+    start_time = Time.current
+    end_time = start_time + 1.hour
+
+    # Create first appointment
+    Appointment.create!(
+      doctor_id: 1,
+      patient_id: 1,
+      start_time: start_time,
+      end_time: end_time
+    )
+
+    # Attempt to create duplicate
+    duplicate = Appointment.new(
+      doctor_id: 1,
+      patient_id: 2,
+      start_time: start_time,
+      end_time: end_time
+    )
+
+    # Should return false instead of raising exception
+    result = duplicate.save
+
+    assert_not result
+    assert duplicate.errors[:base].present?
+    assert_includes duplicate.errors[:base].first, "time slot is already booked"
+  end
 end

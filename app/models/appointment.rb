@@ -10,6 +10,17 @@ class Appointment < ApplicationRecord
   validates :end_time, presence: true
   validate :end_time_must_be_after_start_time
 
+  # Callbacks
+  around_save :handle_database_constraints
+
+  # Override save! to handle database constraint violations gracefully
+  def save!(**options)
+    super
+  rescue ActiveRecord::RecordNotUnique => e
+    add_duplicate_booking_error(e)
+    raise ActiveRecord::RecordInvalid.new(self)
+  end
+
   private
 
   def end_time_must_be_after_start_time
@@ -18,5 +29,20 @@ class Appointment < ApplicationRecord
 
     # Ensure end_time is after start_time
     errors.add(:end_time, "must be after start time") if end_time <= start_time
+  end
+
+  def handle_database_constraints
+    yield
+  rescue ActiveRecord::RecordNotUnique => e
+    add_duplicate_booking_error(e)
+    false
+  end
+
+  def add_duplicate_booking_error(exception)
+    if exception.message.match?(/doctor_id_and_start_time|UNIQUE constraint failed/)
+      errors.add(:base, "This time slot is already booked for this doctor")
+    else
+      errors.add(:base, "This time slot is already booked")
+    end
   end
 end

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.1].define(version: 2026_02_15_063733) do
+ActiveRecord::Schema[8.1].define(version: 2026_02_15_064135) do
   create_table "appointments", force: :cascade do |t|
     t.datetime "created_at", null: false
     t.integer "doctor_id"
@@ -18,5 +18,6 @@ ActiveRecord::Schema[8.1].define(version: 2026_02_15_063733) do
     t.integer "patient_id"
     t.datetime "start_time"
     t.datetime "updated_at", null: false
+    t.index ["doctor_id", "start_time"], name: "index_appointments_on_doctor_id_and_start_time", unique: true
   end
 end
