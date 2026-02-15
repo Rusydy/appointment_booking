@@ -1,4 +1,6 @@
 class AppointmentsController < ApplicationController
+  include ApiErrorHandling
+
   # POST /appointments
   # Creates a new appointment with race condition protection
   #
@@ -15,15 +17,17 @@ class AppointmentsController < ApplicationController
   # Success response (201):
   #   Returns appointment JSON with id, timestamps, etc.
   #
-  # Failure response (422):
+  # Failure response (422/409/400):
   #   Returns { "errors": { "field": ["error message"] } }
   def create
+    validate_datetime_params!
+
     result = AppointmentCreator.call(appointment_params)
 
     if result.success?
       render json: result.appointment, status: :created
     else
-      render json: { errors: result.errors }, status: :unprocessable_entity
+      render_validation_errors(result.errors)
     end
   end
 
@@ -33,5 +37,21 @@ class AppointmentsController < ApplicationController
   # Accepts: doctor_id, patient_id, start_time (ISO8601), end_time (ISO8601)
   def appointment_params
     params.require(:appointment).permit(:doctor_id, :patient_id, :start_time, :end_time)
+  end
+
+  # Validate datetime parameters before processing
+  def validate_datetime_params!
+    return unless params[:appointment]
+
+    [:start_time, :end_time].each do |field|
+      value = params[:appointment][field]
+      next if value.blank?
+
+      begin
+        Time.parse(value.to_s)
+      rescue ArgumentError
+        raise ArgumentError, "Invalid datetime format for #{field}"
+      end
+    end
   end
 end

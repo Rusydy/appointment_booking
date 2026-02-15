@@ -146,7 +146,7 @@ class AppointmentsControllerTest < ActionDispatch::IntegrationTest
     assert json_response['errors'].key?('end_time')
   end
 
-  test "should return 422 for overlapping appointment" do
+  test "should return 409 conflict for overlapping appointment" do
     start_time = 2.days.from_now
     end_time = start_time + 1.hour
 
@@ -172,7 +172,8 @@ class AppointmentsControllerTest < ActionDispatch::IntegrationTest
       post appointments_url, params: params, as: :json
     end
 
-    assert_response :unprocessable_entity
+    assert_response :conflict
+    assert_equal 409, response.status
 
     json_response = JSON.parse(response.body)
     assert json_response['errors']['base'].any? { |msg| msg.include?('overlaps') }
@@ -181,6 +182,202 @@ class AppointmentsControllerTest < ActionDispatch::IntegrationTest
   test "should follow REST conventions" do
     # Verify route exists
     assert_routing({ path: '/appointments', method: :post }, { controller: 'appointments', action: 'create' })
+  end
+
+  # Error Response Handling Tests
+  test "should return 422 for missing required fields" do
+    params = {
+      appointment: {
+        doctor_id: nil,
+        patient_id: nil,
+        start_time: nil,
+        end_time: nil
+      }
+    }
+
+    post appointments_url, params: params, as: :json
+
+    assert_response :unprocessable_entity
+    assert_equal 422, response.status
+
+    json_response = JSON.parse(response.body)
+    assert json_response.key?('errors')
+    assert json_response['errors'].is_a?(Hash)
+  end
+
+  test "should return 409 for overlapping appointment" do
+    start_time = 3.days.from_now
+    end_time = start_time + 1.hour
+
+    # Create first appointment
+    Appointment.create!(
+      doctor_id: 1,
+      patient_id: 1,
+      start_time: start_time,
+      end_time: end_time
+    )
+
+    # Try to create overlapping appointment
+    params = {
+      appointment: {
+        doctor_id: 1,
+        patient_id: 2,
+        start_time: start_time.iso8601,
+        end_time: end_time.iso8601
+      }
+    }
+
+    post appointments_url, params: params, as: :json
+
+    assert_response :conflict
+    assert_equal 409, response.status
+
+    json_response = JSON.parse(response.body)
+    assert json_response.key?('errors')
+    assert json_response['errors']['base'].any? { |msg| msg.include?('overlaps') }
+  end
+
+  test "should return 400 for invalid datetime format" do
+    params = {
+      appointment: {
+        doctor_id: 1,
+        patient_id: 2,
+        start_time: "invalid-date",
+        end_time: "also-invalid"
+      }
+    }
+
+    post appointments_url, params: params, as: :json
+
+    assert_response :bad_request
+    assert_equal 400, response.status
+
+    json_response = JSON.parse(response.body)
+    assert json_response.key?('error')
+    assert_includes json_response['error'], 'Invalid datetime format'
+  end
+
+  test "should return structured error response" do
+    params = {
+      appointment: {
+        doctor_id: nil,
+        patient_id: 2,
+        start_time: 1.day.from_now.iso8601,
+        end_time: (1.day.from_now + 1.hour).iso8601
+      }
+    }
+
+    post appointments_url, params: params, as: :json
+
+    assert_response :unprocessable_entity
+
+    json_response = JSON.parse(response.body)
+
+    # Verify structure
+    assert json_response.key?('errors'), "Response should have 'errors' key"
+    assert json_response['errors'].is_a?(Hash), "Errors should be a hash"
+    assert json_response['errors'].key?('doctor_id'), "Should include doctor_id error"
+
+    # Verify no success data in error response
+    assert_not json_response.key?('id'), "Error response should not include 'id'"
+    assert_not json_response.key?('created_at'), "Error response should not include timestamps"
+  end
+
+  test "should include error details in response body" do
+    params = {
+      appointment: {
+        doctor_id: 1,
+        patient_id: 2,
+        start_time: 1.day.from_now.iso8601,
+        end_time: 1.day.from_now.iso8601  # Same as start_time (invalid)
+      }
+    }
+
+    post appointments_url, params: params, as: :json
+
+    assert_response :unprocessable_entity
+
+    json_response = JSON.parse(response.body)
+    assert json_response['errors'].key?('end_time')
+    assert json_response['errors']['end_time'].any? { |msg| msg.include?('must be after start time') }
+
+    # Error messages should be actionable
+    assert json_response['errors']['end_time'].first.is_a?(String)
+    assert json_response['errors']['end_time'].first.length > 0
+  end
+
+  test "should return 400 for malformed JSON" do
+    post appointments_url,
+      params: "this is not json",
+      headers: { 'CONTENT_TYPE' => 'application/json' }
+
+    assert_response :bad_request
+    assert_equal 400, response.status
+  end
+
+  test "should distinguish between validation and conflict errors" do
+    start_time = 4.days.from_now
+    end_time = start_time + 1.hour
+
+    # Create first appointment
+    Appointment.create!(
+      doctor_id: 1,
+      patient_id: 1,
+      start_time: start_time,
+      end_time: end_time
+    )
+
+    # Validation error (missing field)
+    params = {
+      appointment: {
+        doctor_id: nil,
+        patient_id: 2,
+        start_time: start_time.iso8601,
+        end_time: end_time.iso8601
+      }
+    }
+
+    post appointments_url, params: params, as: :json
+    assert_response :unprocessable_entity
+    assert_equal 422, response.status
+
+    # Conflict error (overlap)
+    params = {
+      appointment: {
+        doctor_id: 1,
+        patient_id: 2,
+        start_time: start_time.iso8601,
+        end_time: end_time.iso8601
+      }
+    }
+
+    post appointments_url, params: params, as: :json
+    assert_response :conflict
+    assert_equal 409, response.status
+  end
+
+  test "should return clear error messages" do
+    params = {
+      appointment: {
+        doctor_id: nil,
+        patient_id: nil,
+        start_time: nil,
+        end_time: nil
+      }
+    }
+
+    post appointments_url, params: params, as: :json
+
+    json_response = JSON.parse(response.body)
+
+    # Each error should be clear and actionable
+    json_response['errors'].each do |field, messages|
+      messages.each do |message|
+        assert message.is_a?(String), "Error message should be a string"
+        assert message.length > 0, "Error message should not be empty"
+        assert_not message.include?('nil'), "Error message should not mention 'nil'"
+      end
+    end
   end
 
   test "should return proper JSON structure" do
