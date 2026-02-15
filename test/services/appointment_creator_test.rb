@@ -62,7 +62,7 @@ class AppointmentCreatorTest < ActiveSupport::TestCase
     assert result.failure?
     assert_nil result.appointment
     assert result.errors.present?
-    assert result.errors[:base].any? { |msg| msg.include?("time slot is already booked") }
+    assert result.errors[:base].any? { |msg| msg.include?("overlaps with an existing appointment") }
   end
 
   test "should rollback on error" do

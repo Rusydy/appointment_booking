@@ -123,6 +123,224 @@ class AppointmentTest < ActiveSupport::TestCase
     assert appointment.errors[:end_time].present?
   end
 
+  # Overlap Detection Tests
+  test "should not allow exact time overlap for same doctor" do
+    start_time = 1.day.from_now
+    end_time = start_time + 1.hour
+
+    # Create first appointment
+    Appointment.create!(
+      doctor_id: 1,
+      patient_id: 1,
+      start_time: start_time,
+      end_time: end_time
+    )
+
+    # Try to create exact overlap
+    overlapping = Appointment.new(
+      doctor_id: 1,
+      patient_id: 2,
+      start_time: start_time,
+      end_time: end_time
+    )
+
+    assert_not overlapping.valid?
+    assert_includes overlapping.errors[:base], "This time slot overlaps with an existing appointment"
+  end
+
+  test "should not allow partial overlap (new starts during existing)" do
+    start_time = 1.day.from_now
+    end_time = start_time + 2.hours
+
+    # Create first appointment
+    Appointment.create!(
+      doctor_id: 1,
+      patient_id: 1,
+      start_time: start_time,
+      end_time: end_time
+    )
+
+    # Try to create appointment that starts during existing
+    overlapping = Appointment.new(
+      doctor_id: 1,
+      patient_id: 2,
+      start_time: start_time + 1.hour,
+      end_time: end_time + 1.hour
+    )
+
+    assert_not overlapping.valid?
+    assert_includes overlapping.errors[:base], "This time slot overlaps with an existing appointment"
+  end
+
+  test "should not allow partial overlap (new ends during existing)" do
+    start_time = 1.day.from_now
+    end_time = start_time + 2.hours
+
+    # Create first appointment
+    Appointment.create!(
+      doctor_id: 1,
+      patient_id: 1,
+      start_time: start_time,
+      end_time: end_time
+    )
+
+    # Try to create appointment that ends during existing
+    overlapping = Appointment.new(
+      doctor_id: 1,
+      patient_id: 2,
+      start_time: start_time - 1.hour,
+      end_time: start_time + 1.hour
+    )
+
+    assert_not overlapping.valid?
+    assert_includes overlapping.errors[:base], "This time slot overlaps with an existing appointment"
+  end
+
+  test "should not allow contained appointment (new inside existing)" do
+    start_time = 1.day.from_now
+    end_time = start_time + 3.hours
+
+    # Create first appointment
+    Appointment.create!(
+      doctor_id: 1,
+      patient_id: 1,
+      start_time: start_time,
+      end_time: end_time
+    )
+
+    # Try to create appointment inside existing
+    overlapping = Appointment.new(
+      doctor_id: 1,
+      patient_id: 2,
+      start_time: start_time + 1.hour,
+      end_time: end_time - 1.hour
+    )
+
+    assert_not overlapping.valid?
+    assert_includes overlapping.errors[:base], "This time slot overlaps with an existing appointment"
+  end
+
+  test "should not allow surrounding appointment (new contains existing)" do
+    start_time = 1.day.from_now
+    end_time = start_time + 1.hour
+
+    # Create first appointment
+    Appointment.create!(
+      doctor_id: 1,
+      patient_id: 1,
+      start_time: start_time,
+      end_time: end_time
+    )
+
+    # Try to create appointment that surrounds existing
+    overlapping = Appointment.new(
+      doctor_id: 1,
+      patient_id: 2,
+      start_time: start_time - 1.hour,
+      end_time: end_time + 1.hour
+    )
+
+    assert_not overlapping.valid?
+    assert_includes overlapping.errors[:base], "This time slot overlaps with an existing appointment"
+  end
+
+  test "should allow same time for different doctors" do
+    start_time = 1.day.from_now
+    end_time = start_time + 1.hour
+
+    # Create first appointment for doctor 1
+    Appointment.create!(
+      doctor_id: 1,
+      patient_id: 1,
+      start_time: start_time,
+      end_time: end_time
+    )
+
+    # Create appointment for doctor 2 at same time
+    appointment = Appointment.new(
+      doctor_id: 2,
+      patient_id: 2,
+      start_time: start_time,
+      end_time: end_time
+    )
+
+    assert appointment.valid?
+    assert appointment.save
+  end
+
+  test "should allow back-to-back appointments (no gap required)" do
+    start_time = 1.day.from_now
+    end_time = start_time + 1.hour
+
+    # Create first appointment
+    Appointment.create!(
+      doctor_id: 1,
+      patient_id: 1,
+      start_time: start_time,
+      end_time: end_time
+    )
+
+    # Create back-to-back appointment (starts when first ends)
+    appointment = Appointment.new(
+      doctor_id: 1,
+      patient_id: 2,
+      start_time: end_time,
+      end_time: end_time + 1.hour
+    )
+
+    assert appointment.valid?
+    assert appointment.save
+  end
+
+  test "should allow overlapping appointments for same patient with different doctors" do
+    start_time = 1.day.from_now
+    end_time = start_time + 1.hour
+
+    # Create first appointment with doctor 1
+    Appointment.create!(
+      doctor_id: 1,
+      patient_id: 1,
+      start_time: start_time,
+      end_time: end_time
+    )
+
+    # Create overlapping appointment for same patient with doctor 2
+    appointment = Appointment.new(
+      doctor_id: 2,
+      patient_id: 1,
+      start_time: start_time,
+      end_time: end_time
+    )
+
+    assert appointment.valid?
+    assert appointment.save
+  end
+
+  test "should find overlapping appointments using scope" do
+    start_time = 1.day.from_now
+    end_time = start_time + 2.hours
+
+    # Create appointment
+    Appointment.create!(
+      doctor_id: 1,
+      patient_id: 1,
+      start_time: start_time,
+      end_time: end_time
+    )
+
+    # Test overlapping scope
+    overlapping = Appointment.overlapping(start_time + 1.hour, end_time + 1.hour)
+    assert_equal 1, overlapping.count
+
+    # Test for_doctor scope
+    doctor_appointments = Appointment.for_doctor(1)
+    assert_equal 1, doctor_appointments.count
+
+    # Test non-overlapping
+    non_overlapping = Appointment.overlapping(end_time, end_time + 1.hour)
+    assert_equal 0, non_overlapping.count
+  end
+
   test "should have database index on doctor_id and time" do
     # Check if index exists on doctor_id, start_time
     indexes = ActiveRecord::Base.connection.indexes(:appointments)
@@ -188,6 +406,6 @@ class AppointmentTest < ActiveSupport::TestCase
 
     assert_not result
     assert duplicate.errors[:base].present?
-    assert_includes duplicate.errors[:base].first, "time slot is already booked"
+    assert_includes duplicate.errors[:base].first, "overlaps with an existing appointment"
   end
 end
