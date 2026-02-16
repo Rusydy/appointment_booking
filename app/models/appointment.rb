@@ -3,6 +3,11 @@ class Appointment < ApplicationRecord
   belongs_to :doctor, class_name: 'User', foreign_key: 'doctor_id', optional: true
   belongs_to :patient, class_name: 'User', foreign_key: 'patient_id', optional: true
 
+  # Cache invalidation callbacks
+  after_create :invalidate_cache
+  after_update :invalidate_cache
+  after_destroy :invalidate_cache
+
   # Scopes
   scope :for_doctor, ->(doctor_id) { where(doctor_id: doctor_id) }
   scope :for_patient, ->(patient_id) { where(patient_id: patient_id) }
@@ -135,6 +140,11 @@ class Appointment < ApplicationRecord
   def crosses_year_boundary?
     return false unless start_time && end_time
     start_time.year != end_time.year
+  end
+
+  # Invalidate caches when appointment changes
+  def invalidate_cache
+    AppointmentCache.invalidate_appointment_caches(self)
   end
 
   private
