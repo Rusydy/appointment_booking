@@ -3,6 +3,14 @@ require_relative "../config/environment"
 require "rails/test_help"
 require "mocha/minitest"
 
+# Configure Bullet for N+1 query detection in tests
+if defined?(Bullet)
+  Bullet.enable = true
+  Bullet.bullet_logger = true
+  Bullet.raise = true # Raise error in tests when N+1 is detected
+  Bullet.add_footer = false
+end
+
 class ActiveSupport::TestCase
   # Run tests in parallel with specified workers
   parallelize(workers: :number_of_processors)

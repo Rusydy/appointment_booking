@@ -21,6 +21,20 @@ class Appointment < ApplicationRecord
     where("DATE(start_time) = ?", Date.current)
   }
 
+  # Eager loading scopes - prevent N+1 queries
+  # Use includes for standard loading (uses separate queries)
+  scope :with_doctor, -> { includes(:doctor) }
+  scope :with_patient, -> { includes(:patient) }
+  scope :with_associations, -> { includes(:doctor, :patient) }
+
+  # Use preload when you know you won't filter on the association
+  scope :with_preloaded_doctor, -> { preload(:doctor) }
+  scope :with_preloaded_patient, -> { preload(:patient) }
+  scope :with_preloaded_associations, -> { preload(:doctor, :patient) }
+
+  # Use eager_load when you need to filter on associations (uses LEFT OUTER JOIN)
+  scope :with_eager_loaded_associations, -> { eager_load(:doctor, :patient) }
+
   # Optimized query methods
   # See doc/query_optimization_patterns.md for detailed documentation
 
