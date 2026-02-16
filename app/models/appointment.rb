@@ -5,12 +5,70 @@ class Appointment < ApplicationRecord
 
   # Scopes
   scope :for_doctor, ->(doctor_id) { where(doctor_id: doctor_id) }
+  scope :for_patient, ->(patient_id) { where(patient_id: patient_id) }
   scope :overlapping, ->(start_time, end_time) {
     # Time range overlap detection: (start1 < end2) AND (end1 > start2)
     # This works correctly across midnight, year boundaries, and timezones
     # because all times are stored in UTC in the database
     where("start_time < ? AND end_time > ?", end_time, start_time)
   }
+  scope :in_date_range, ->(start_date, end_date) {
+    where("start_time >= ? AND start_time <= ?", start_date, end_date)
+  }
+  scope :upcoming, -> { where("start_time > ?", Time.current).order(:start_time) }
+  scope :past, -> { where("start_time < ?", Time.current).order(start_time: :desc) }
+  scope :today, -> {
+    where("DATE(start_time) = ?", Date.current)
+  }
+
+  # Optimized query methods
+  # See doc/query_optimization_patterns.md for detailed documentation
+
+  # Get only IDs efficiently (uses pluck instead of loading full objects)
+  def self.ids_only
+    pluck(:id)
+  end
+
+  # Check for existence efficiently (uses EXISTS instead of COUNT)
+  def self.any_overlapping?(doctor_id, start_time, end_time)
+    for_doctor(doctor_id).overlapping(start_time, end_time).exists?
+  end
+
+  # Get appointment statistics efficiently (uses database aggregations)
+  def self.statistics_for_doctor(doctor_id)
+    scope = where(doctor_id: doctor_id)
+    {
+      total_count: scope.count,
+      earliest_appointment: scope.minimum(:start_time),
+      latest_appointment: scope.maximum(:start_time),
+      average_duration_minutes: scope.average("(julianday(end_time) - julianday(start_time)) * 24 * 60")&.to_f
+    }
+  end
+
+  # Get appointments per doctor efficiently (uses GROUP BY)
+  def self.count_by_doctor
+    group(:doctor_id).count
+  end
+
+  # Get appointments per patient efficiently
+  def self.count_by_patient
+    group(:patient_id).count
+  end
+
+  # Batch process appointments efficiently (uses find_each)
+  def self.process_in_batches(batch_size: 1000, &block)
+    find_each(batch_size: batch_size, &block)
+  end
+
+  # Get minimal appointment data for lists (uses select)
+  def self.list_view
+    select(:id, :doctor_id, :patient_id, :start_time, :end_time)
+  end
+
+  # Get appointments with only times (for calendar views)
+  def self.calendar_view
+    select(:id, :start_time, :end_time)
+  end
 
   # Validations
   # Note: Overlap validation provides user-friendly errors. The service layer uses
